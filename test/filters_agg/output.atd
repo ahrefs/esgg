@@ -44,6 +44,7 @@ type messages = { buckets: buckets1 }
 type aggregations = { messages: messages; messages_list: errors buckets }
 type result = {
   ?took: int nullable;
+  ?timed_out: bool nullable;
   hits: hits;
   ?_shards: _shards nullable;
   aggregations: aggregations
