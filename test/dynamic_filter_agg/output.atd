@@ -59,6 +59,7 @@ type target = { buckets: buckets1 }
 type aggregations = { target: target }
 type result = {
   ?took: int nullable;
+  ?timed_out: bool nullable;
   hits: hits;
   ?_shards: _shards nullable;
   aggregations: aggregations

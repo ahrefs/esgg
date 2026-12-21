@@ -44,6 +44,7 @@ type my_buckets = { ?after_key: basic_json nullable; ~buckets: bucket list }
 type aggregations = { my_buckets: my_buckets }
 type result = {
   ?took: int nullable;
+  ?timed_out: bool nullable;
   hits: hits;
   ?_shards: _shards nullable;
   aggregations: aggregations

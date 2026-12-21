@@ -81,6 +81,7 @@ type into_obj = {
 type aggregations = { into_obj: into_obj }
 type result = {
   ?took: int nullable;
+  ?timed_out: bool nullable;
   hits: hits;
   ?_shards: _shards nullable;
   aggregations: aggregations

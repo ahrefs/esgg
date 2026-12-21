@@ -66,6 +66,7 @@ let output mapping query =
     ]) in
     Dict
       (("took", Maybe (Simple Int))
+      :: ("timed_out", Maybe (Simple Bool))
       :: ("hits", hits)
       :: ("_shards", shards)
       :: (if aggs = [] then [] else [ "aggregations", Dict aggs ]))

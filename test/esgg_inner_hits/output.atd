@@ -57,6 +57,7 @@ type _shards = {
 }
 type result = {
   ?took: int nullable;
+  ?timed_out: bool nullable;
   hits: hits1;
   ?_shards: _shards nullable
 }
