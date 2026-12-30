@@ -8,15 +8,15 @@ let annots a = Atd.Annot.merge @@ List.map (fun (s,l) -> annot s l) a
 let list ?(a=[]) t = Atd.Ast.List (loc,t,annots a)
 let tuple l = Atd.Ast.Tuple (loc, List.map (fun t -> (loc,t,[])) l, [])
 let record fields = Atd.Ast.Record (loc,fields,[])
-let field ?(kind=Atd.Ast.Required) ?(a=[]) n t = `Field (loc, (n, kind, annots a), t)
-let pname ?(a=[]) t params = Atd.Ast.Name (loc,(loc,t,params),annots a)
+let field ?(kind=Atd.Ast.Required) ?(a=[]) n t = Atd_compat.make_field (`Field (loc, (n, kind, annots a), t))
+let pname ?(a=[]) t params = Atd.Ast.Name (loc,Atd_compat.make_type_inst t params,annots a)
 let tname ?a t = pname ?a t []
 let nullable ?(a=[]) t = Atd.Ast.Nullable (loc,t,annots a)
 let wrap t ocaml = Atd.Ast.Wrap (loc,t,annots ["ocaml",ocaml])
 let tvar t = Atd.Ast.Tvar (loc,t)
 let variant ?(a=[]) name : Atd.Ast.variant = Variant (loc, (name, annots a), None)
 let sum l = Atd.Ast.Sum (loc, l, [])
-let ptyp ?(a=[]) name params t = Atd.Ast.Type (loc, (name,params,annots a), t)
+let ptyp ?(a=[]) name params t = Atd_compat.make_type_def ~name ~param:params ~annot:(annots a) t
 let typ ?a name t = ptyp ?a name [] t
 
 let of_simple_type =
@@ -76,7 +76,7 @@ and reloc_variant f = function
   | Inherit (loc, x) ->
       Inherit (f loc, reloc_type_expr f x)
 
-and reloc_field f = function
+and reloc_field f field = Atd_compat.make_field @@ match Atd_compat.view_field field with
     `Field (loc, (name, kind, a), x) ->
       `Field (f loc, (name, kind, reloc_annot f a), reloc_type_expr f x)
   | `Inherit (loc, x) ->
@@ -87,23 +87,23 @@ and reloc_cell f (loc, x, a) =
 
 and reloc_annot f = List.map (fun (s,(loc,a)) -> (s,(f loc,List.map (fun (s,(loc,a)) -> (s,(f loc,a))) a)))
 
-let type_def (Atd.Ast.Type (_,(name,_,_),ty)) = name, ty
-let type_def_name t = fst @@ type_def t
-let show_type_def ty = Easy_format.Pretty.to_string @@ Atd.Print.format ((loc,[]),[ty])
+let type_def_name = Atd_compat.get_type_name
+let type_def td = type_def_name td, Atd_compat.get_type_value td
+let show_type_def ty = Atd_compat.show_module (Atd_compat.make_module [ty])
 
 module Types : sig
 
-open Atd.Ast
+open Atd_compat
 
 type t
 
 val empty : unit -> t
-val add : t -> module_item -> unit
-val get : t -> module_item list
+val add : t -> type_def -> unit
+val get : t -> type_def list
 
 end = struct
 
-  type t = { names : (string,unit) Hashtbl.t; types : Atd.Ast.module_item list ref; }
+  type t = { names : (string,unit) Hashtbl.t; types : Atd_compat.type_def list ref; }
 
   let empty () = { names = Hashtbl.create 10; types = ref []; }
 
@@ -114,7 +114,11 @@ end = struct
       (match name with Some name -> [ name, name ] | None -> [])
       @
       match ty with
-      | Atd.Ast.Record (_,[`Field (_,(name,_,_),_)],_) -> [ name, name ]
+      | Atd.Ast.Record (_,[field],_) ->
+        begin match Atd_compat.view_field field with
+        | `Inherit _ -> []
+        | `Field (_,(name,_,_),_) -> [ name, name ]
+        end
       | _ -> []
     in
     let candidates = if candidates = [] then [ "t", "t0" ] else candidates in
@@ -155,15 +159,15 @@ end = struct
   (* atdgen does topological sorting itself, but still lets try to keep natural order *)
   let replace t name ty =
     match List.partition (function ty' -> type_def_name ty' = name) !(t.types) with
-    | [Atd.Ast.Type (loc,(n,tp,annot),_)], rest -> t.types := (Type (loc,(n,tp,annot),ty)) :: rest
+    | [td], rest -> t.types := Atd_compat.set_type_value ty td :: rest
     | _ -> assert false
 
   let ref_ t ?name ty =
     let ty = reloc_dummy ty in
     match ty with
     | Atd.Ast.Record _ ->
-      begin match List.find (fun (Atd.Ast.Type (_,_,v)) -> ty = reloc_dummy v) !(t.types) with
-      | Atd.Ast.Type (_,(name,[],_),_) -> tname name
+      begin match List.find (fun td -> ty = reloc_dummy (Atd_compat.get_type_value td)) !(t.types) with
+      | td when Atd_compat.get_type_param td = [] -> tname (type_def_name td)
       | _ -> assert false (* parametric type cannot match *)
       | exception _ ->
         let name = fresh_name t ?name ty in
@@ -191,14 +195,14 @@ end = struct
       | Nullable (loc, ty, annot) -> Nullable (loc, map name ty, annot)
       | Shared (loc, ty, annot) -> Shared (loc, map name ty, annot)
       | Wrap (loc, ty, annot) -> Wrap (loc, map name ty, annot)
-      | Name (loc, (loc', n, tl), annot) ->
-        let name = match n, tl with "buckets", [_] -> name | _ -> None in
+      | Name (loc, (loc', n, tl as type_inst), annot) ->
+        let name = match Atd_compat.get_type_inst_name type_inst, tl with "buckets", [_] -> name | _ -> None in
         Name (loc, (loc', n, List.map (map name) tl), annot)
       | Tvar _ -> ty
     and map_record (loc,fields,annot) =
-      let fields = fields |> List.map begin function
+      let fields = fields |> List.map begin fun field -> match Atd_compat.view_field field with
       | `Inherit _ -> fail "inherit not supported"
-      | `Field (loc,(name,_,_ as f),ty) -> `Field (loc, f, map (Some name) ty)
+      | `Field (loc,(name,_,_ as f),ty) -> Atd_compat.make_field (`Field (loc, f, map (Some name) ty))
       end
       in
       Record (loc,fields,annot)
@@ -214,7 +218,9 @@ end = struct
 
 end
 
-let make_abstract ((_loc,annot),init) types =
+let make_abstract init_module types =
+  let annot = Atd_compat.get_module_annot init_module in
+  let init = Atd_compat.get_module_types init_module in
   let esgg_section_name = "esgg" in
   let module_name_opt = Atd.Annot.get_opt_field ~parse:(fun s -> Some s) ~sections:[esgg_section_name] ~field:"from" annot in
   let annot = 
@@ -227,7 +233,7 @@ let make_abstract ((_loc,annot),init) types =
   types |> List.map begin fun t ->
     match List.find (fun i -> type_def_name i = type_def_name t) init with (* match by name, because initial types are not renamed *)
     | exception Not_found -> t
-    | _ -> Atd.Ast.Type (loc, (type_def_name t,[],annot),tname "abstract")
+    | _ -> Atd_compat.make_type_def ~name:(type_def_name t) ~param:[] ~annot (tname "abstract")
   end
 
 let safe_record map fields =
@@ -306,18 +312,17 @@ let add_vars t (l:input_vars) =
   in
   Types.add t @@ typ "input" (map l)
 
-let make_module ~init f : Atd.Ast.full_module =
+let make_module ~init f : Atd_compat.module_ =
   let t = Types.empty () in
-  List.iter (Types.add t) (snd init);
+  List.iter (Types.add t) (Atd_compat.get_module_types init);
   f t;
-  (loc,[]), (make_abstract init (Types.get t))
+  Atd_compat.make_module (make_abstract init (Types.get t))
 
 let of_shape ~init name shape = make_module ~init (fun t -> add_shape t name shape)
 let of_vars ~init (l:input_vars) = make_module ~init (fun t -> add_vars t l)
 let make ~init l name shape = make_module ~init (fun t -> add_vars t l; add_shape t name shape)
 
 let parse_file filename =
-  let open Atd in
   let ch = open_in filename in
   let lexbuf = Lexing.from_channel ch in
-  Parser.full_module Lexer.token lexbuf
+  Atd_compat.parse_module lexbuf

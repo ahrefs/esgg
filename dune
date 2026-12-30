@@ -37,3 +37,12 @@
  (modules esgg)
  (libraries esgglib)
  (preprocess (pps ppx_deriving.std)))
+
+; The AST of atd 4 is different: pick the file for the installed atd (v3 also covers 2.x).
+(rule
+ (enabled_if (< %{version:atd} 4))
+ (action (copy# atd_compat.v3.ml atd_compat.ml)))
+
+(rule
+ (enabled_if (>= %{version:atd} 4))
+ (action (copy# atd_compat.v4.ml atd_compat.ml)))
