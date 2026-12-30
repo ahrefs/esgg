@@ -1,0 +1,6 @@
+<esgg from="Shared">
+
+type basic_json <ocaml module="Json" t="t"> = abstract
+type total_relation = [ Eq <json name="eq"> | Gte <json name="gte"> ]
+type reason = { type_ <json name="type">: string; ?reason: string nullable }
+type page = { items: string list; ?next: (string * int) option }
